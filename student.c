@@ -15,66 +15,46 @@ static inline double distance( double (*pos)[3], double (*rij)[3], unsigned i, u
     return rij[0][0] * rij[0][0] + rij[0][1] * rij[0][1] + rij[0][2] * rij[0][2];
 }
 
-static inline void force_rij_add( double (*forces)[3], double rij[3], double d3, unsigned i )
-{
-    forces[i][0] -= rij[0] / d3;
-    forces[i][1] -= rij[1] / d3;
-    forces[i][2] -= rij[2] / d3;
-}
-
-static inline void forces_add( double (*forces)[3], double (*forces_priv)[3], unsigned i )
-{
-    forces[i][0] += forces_priv[i][0];
-    forces[i][1] += forces_priv[i][1];
-    forces[i][2] += forces_priv[i][2];
-}
-
 /* Parallelize this implementation. You may add includes and helper functions. */
 double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
                      double (*forces)[3])
 {
     double ene = 0.0;
 
-    #pragma omp parallel reduction( +:forces[:nbodies][:3] )
+    #pragma omp parallel for schedule( dynamic ) reduction( +:ene, forces[:nbodies][:3] ) 
+    for (unsigned i = 0; i < nbodies - 1; ++i)
     {
-        double ene_priv = 0.0;
-        double (*forces_priv)[3] = malloc(nbodies * sizeof(double) * 3);
         
-        #pragma omp for collapse(2) schedule( static )
-        for (unsigned i = 0; i < nbodies; ++i)
+        for (unsigned j = i + 1; j < nbodies; ++j)
         {
-            for (unsigned j = 0; j < nbodies; ++j)
+            double rij[3];
+            double d2 = distance( pos, &rij, i, j );
+        
+            if (d2 <= cut2)
             {
-                if (i == j) continue;
+                double d = sqrt(d2), d3 = d * d2;
+                
+                rij[0] = rij[0] / d3;
+                rij[1] = rij[1] / d3;
+                rij[2] = rij[2] / d3;
 
-                double rij[3];
-                double d2 = distance( pos, &rij, i, j );
-            
-                if (d2 <= cut2)
-                {
-                    double d = sqrt(d2), d3 = d * d2;
-                    force_rij_add( forces_priv, rij, d3, i );
-                    ene_priv -= 0.5 / d;
-                }
+                forces[i][0] -= rij[0];
+                forces[i][1] -= rij[1];
+                forces[i][2] -= rij[2];
+
+                forces[j][0] += rij[0];
+                forces[j][1] += rij[1];
+                forces[j][2] += rij[2];
+
+                ene += -1.0 / d;
             }
         }
-
-        #pragma omp for simd schedule( static )
-        for ( unsigned i = 0; i < nbodies*3; ++i )
-        {
-            forces[0][i] += forces_priv[0][i];
-        }
-
-        #pragma omp critical
-        {
-            ene += ene_priv;
-        }
-
 
     }
 
     return ene;
 }
+
 
 double student_nbody_serial(unsigned nbodies, double (*pos)[3], double cut2,
                      double (*forces)[3])
