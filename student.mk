@@ -4,7 +4,7 @@
 CFLAGS += -O3 -march=native -mtune=native \
  -fno-math-errno \
  -ffp-contract=on \
- #-fvect-cost-model=very-cheap -fsimd-cost-model=unlimited \
+ -fvect-cost-model=very-cheap -fsimd-cost-model=unlimited \
  #-fopt-info-vec-optimized -fopt-info-vec-missed \
 # CPPFLAGS += -DMY_OPTION=1
 # LDFLAGS += -L/path/to/libraries
