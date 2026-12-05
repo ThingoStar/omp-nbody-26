@@ -2,7 +2,7 @@
 # Standard options: CC, CPPFLAGS, CFLAGS, LDFLAGS, LDLIBS.
 # Use += to extend defaults, or = to replace them.
 CFLAGS += -O3 -march=native -mtune=native \
- -fno-math-errno \
+ -fno-math-errno -fno-trapping-math -ffast-math\
  -ffp-contract=on \
  -fvect-cost-model=very-cheap -fsimd-cost-model=unlimited \
  #-fopt-info-vec-optimized -fopt-info-vec-missed \
