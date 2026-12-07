@@ -2,9 +2,6 @@
 #include <math.h>
 #include <omp.h>
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <memory.h>
 
 /* Simd friendly (i hope) of a translated vector adding: first n_elem-tras elements + last n_elem-tras elements */
 static inline void vec_segment_add( double (*res), const double (*to_add), unsigned n_elem, unsigned tras )
@@ -39,7 +36,6 @@ static inline double distance( double (*pos)[3], double (*rij)[3], unsigned i, u
     }
     
     return res;
-    //return rij[0][0] * rij[0][0] + rij[0][1] * rij[0][1] + rij[0][2] * rij[0][2];
 }
 
 /* Parallelize this implementation. You may add includes and helper functions. */
@@ -48,24 +44,60 @@ double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
 {
     double ene = 0.0;
     
-    #pragma omp parallel for schedule( dynamic ) reduction( +: ene )
-    for ( unsigned i = 0; i < nbodies -1; ++i )
+    double (*forces_aligned)[3] = 
+    omp_aligned_calloc( 64, nbodies, sizeof(double)*3, 0 );
+
+    #pragma omp parallel 
     {
+        double ene_priv = 0.0;
         
-        for ( unsigned j = i + 1; j < nbodies; ++j )
+        #pragma omp for nowait schedule( static )
+        for ( unsigned i = 0; i < nbodies; ++i )
         {
-            unsigned rij[3];
-            double d2 = distance( pos, &rij, i, j);
-
-            if ( d2 <= cut2 )
+            double pos_i[3];
+    
+            #pragma omp simd
+            for ( unsigned k = 0; k < 3; ++k )
             {
-                double d = sqrt( d2 ), d3 = d * d2;
+                pos_i[k] = pos[i][k];
+            }
+    
+            for ( unsigned j = 0; j < nbodies; ++j )
+            {
+                if ( i == j ) continue;
+    
+                double rij[3], d2 = 0.0;
+                
+                #pragma omp simd
+                for ( unsigned k = 0; k < 3; ++k )
+                {
+                    rij[k] = pos_i[k] - pos[j][k];
+                    d2 += rij[k] * rij[k];
+                }
 
-                ene -= 1.0 / d;
+                
+                if ( d2 <= cut2 )
+                {
+                    double d = sqrt( d2 ), d3 = d * d2;
+    
+                    #pragma omp simd
+                    for ( unsigned k = 0; k < 3; ++k )
+                    {
+                        forces_aligned[i][k] -= rij[k] / d3;
+                    }
+    
+                    if ( i > j ) ene_priv += 1.0 / d;
+                }
             }
 
         }
+
+        #pragma omp atomic
+        ene -= ene_priv;
+
     }
+
+    omp_target_memcpy( forces, forces_aligned, nbodies*sizeof(double)*3, 0, 0, 0, 0 );
 
     return ene;
 }
