@@ -44,57 +44,37 @@ double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
 {
     double ene = 0.0;
     
-    double (*forces_aligned)[3] = 
-    omp_aligned_calloc( 64, nbodies, sizeof(double)*3, 0 );
+    double (*forces_aligned)[3] = omp_aligned_calloc( 64, nbodies, sizeof(double)*3, 0 );
 
-    #pragma omp parallel 
+    #pragma omp parallel reduction( +:ene, forces_aligned[:nbodies][:3] )
     {
-        double ene_priv = 0.0;
-        
-        #pragma omp for nowait schedule( static )
-        for ( unsigned i = 0; i < nbodies; ++i )
-        {
-            double pos_i[3];
-    
-            #pragma omp simd
-            for ( unsigned k = 0; k < 3; ++k )
-            {
-                pos_i[k] = pos[i][k];
-            }
-    
-            for ( unsigned j = 0; j < nbodies; ++j )
-            {
-                if ( i == j ) continue;
-    
-                double rij[3], d2 = 0.0;
-                
-                #pragma omp simd
-                for ( unsigned k = 0; k < 3; ++k )
-                {
-                    rij[k] = pos_i[k] - pos[j][k];
-                    d2 += rij[k] * rij[k];
-                }
 
+        #pragma omp for schedule( dynamic )
+        for (unsigned i = 0; i < nbodies -1; ++i)
+        {
+
+            for (unsigned j = i + 1; j < nbodies; ++j)
+            {
+                double rij[3],
+                d2 = distance( pos, &rij, i, j );
                 
-                if ( d2 <= cut2 )
+                if (d2 <= cut2)
                 {
-                    double d = sqrt( d2 ), d3 = d * d2;
-    
+                    double d = sqrt(d2), d3 = d * d2;
+
                     #pragma omp simd
                     for ( unsigned k = 0; k < 3; ++k )
                     {
-                        forces_aligned[i][k] -= rij[k] / d3;
+                        rij[k] /= d3;
+                        forces_aligned[i][k] -= rij[k];
+                        forces_aligned[j][k] += rij[k];
                     }
     
-                    if ( i > j ) ene_priv += 1.0 / d;
+                    ene += -1.0 / d;
                 }
             }
-
         }
-
-        #pragma omp atomic
-        ene -= ene_priv;
-
+        
     }
 
     omp_target_memcpy( forces, forces_aligned, nbodies*sizeof(double)*3, 0, 0, 0, 0 );
