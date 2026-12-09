@@ -3,27 +3,6 @@
 #include <omp.h>
 
 
-/* Simd friendly (i hope) of a translated vector adding: first n_elem-tras elements + last n_elem-tras elements */
-static inline void vec_segment_add( double (*res), const double (*to_add), unsigned n_elem, unsigned tras )
-{
-    #pragma omp parallel for simd schedule( static )
-    for ( unsigned i = 0; i < n_elem - tras; ++i )
-    {
-        res[i] = to_add[tras + i] + to_add[i];
-    }
-}
-
-/* returns distance^2 between pos[i] and pos[j] and populate rij with the distance on the axes */
-/*
-static inline double distance( double (*pos)[3], double (*rij)[3], unsigned i, unsigned j )
-{
-    rij[0][0] = pos[i][0] - pos[j][0];
-    rij[0][1] = pos[i][1] - pos[j][1];
-    rij[0][2] = pos[i][2] - pos[j][2];
-    
-    return rij[0][0] * rij[0][0] + rij[0][1] * rij[0][1] + rij[0][2] * rij[0][2];
-}
-*/
 static inline double distance( double (*pos)[3], double (*rij)[3], unsigned i, unsigned j )
 {
     double res = 0.0;
@@ -43,14 +22,17 @@ double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
                      double (*forces)[3])
 {
     double ene = 0.0;
-    
-    double (*forces_aligned)[3] = omp_aligned_calloc( 64, nbodies, sizeof(double)*3, 0 );
+    unsigned int thread_max = omp_get_max_threads();
 
-    #pragma omp parallel reduction( +:ene, forces_aligned[:nbodies][:3] )
+    double (*forces_al_vect)[3] = omp_aligned_calloc( 64, nbodies*thread_max, sizeof(double)*3, 0 );
+
+    #pragma omp parallel reduction( +:ene ) shared( pos, nbodies, thread_max, forces_al_vect )
     {
+        unsigned int thread_id = omp_get_thread_num();
+        double (*forces_aligned_priv)[3] = forces_al_vect + nbodies * thread_id;
 
-        #pragma omp for schedule( dynamic )
-        for (unsigned i = 0; i < nbodies -1; ++i)
+        #pragma omp for schedule( guided )
+        for (long int i = nbodies - 2; i >= 0; --i)
         {
 
             for (unsigned j = i + 1; j < nbodies; ++j)
@@ -58,26 +40,48 @@ double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
                 double rij[3],
                 d2 = distance( pos, &rij, i, j );
                 
-                if (d2 <= cut2)
+                if ( d2 > cut2 ) continue;
+
+                double d = sqrt(d2), d3 = d * d2;
+
+                #pragma omp simd
+                for ( unsigned k = 0; k < 3; ++k )
                 {
-                    double d = sqrt(d2), d3 = d * d2;
+                    rij[k] /= d3;
+                    forces_aligned_priv[i][k] -= rij[k];
+                    forces_aligned_priv[j][k] += rij[k];
+                }
+
+                ene += -1.0 / d;
+            }
+        }
+        
+        for (int stride = 1; stride < thread_max; stride *= 2)
+        {
+            if (thread_id % (2 * stride) == 0)
+            {
+                int other = thread_id + stride;
+
+                if (other < thread_max)
+                {
+                    double (*dst)[3] = forces_al_vect + thread_id * nbodies;
+                    double (*src)[3] = forces_al_vect + other * nbodies;
 
                     #pragma omp simd
-                    for ( unsigned k = 0; k < 3; ++k )
+                    for (int i = 0; i < nbodies * 3; ++i)
                     {
-                        rij[k] /= d3;
-                        forces_aligned[i][k] -= rij[k];
-                        forces_aligned[j][k] += rij[k];
+                        ((double*)dst)[i] += ((double*)src)[i];
                     }
-    
-                    ene += -1.0 / d;
                 }
             }
+
+            #pragma omp barrier
         }
         
     }
 
-    omp_target_memcpy( forces, forces_aligned, nbodies*sizeof(double)*3, 0, 0, 0, 0 );
+
+    omp_target_memcpy( forces, forces_al_vect, nbodies*sizeof(double)*3, 0, 0, 0, 0 );
 
     return ene;
 }
